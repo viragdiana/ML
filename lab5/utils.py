@@ -62,7 +62,7 @@ def clean_days(part, free):
 
 
 #1.9
-import numpy as np
+
 
 def make_windows(series, lookback=168, horizon=1):
     """X[i] = ultimele `lookback` ore, y[i] = urmatoarele `horizon` ore."""
