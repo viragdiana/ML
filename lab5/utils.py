@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 def load_clean_data(path="../data/Metro_Interstate_Traffic_Volume.csv"):
     df = pd.read_csv(path)
@@ -152,5 +153,101 @@ def plot_forecasts(model_name, actuals, preds, savepath=None):
     plt.show()
 
 
+#4.1
+
+def fit_sarimax(y, exog, end, order, seasonal_order, weeks=8):
+    """Antreneaza pe ultimele `weeks` saptamani pana la `end` (inclusiv)."""
+    end = pd.Timestamp(end)
+    start = end - pd.Timedelta(hours=24 * 7 * weeks - 1)
+    trend = "c" if (order[1] == 0 and seasonal_order[1] == 0) else "n"
+    model = SARIMAX(y.loc[start:end], exog=exog.loc[start:end], order=order,
+                    seasonal_order=seasonal_order, trend=trend,
+                    enforce_stationarity=False, enforce_invertibility=False)
+    return model.fit(disp=False, maxiter=100)
+
+
+def sarimax_forecast(res, y, exog, day, h, hist_hours=336):
+    """Predictii pentru o zi, pe blocuri de h ore, cu parametri fixi si istoric real pana la origine."""
+    parts = []
+    for start, hours in test_blocks(day, h):
+        h_end = start - pd.Timedelta(hours=1)
+        h_start = h_end - pd.Timedelta(hours=hist_hours - 1)
+        r = res.apply(y.loc[h_start:h_end], exog=exog.loc[h_start:h_end], refit=False)
+        fc = r.get_forecast(steps=h, exog=exog.loc[hours]).predicted_mean
+        parts.append(pd.Series(np.clip(fc.values, 0, None), index=hours))
+    return pd.concat(parts)
+
+
+def val_score(res, y, exog, days, horizons=(1, 6, 24)):
+    """MAE mediu peste zilele si orizonturile date."""
+    errs = []
+    for d in days:
+        actual = y.loc[str(pd.Timestamp(d).date())]
+        for h in horizons:
+            p = sarimax_forecast(res, y, exog, d, h)
+            errs.append(np.mean(np.abs(p.reindex(actual.index) - actual)))
+    return float(np.mean(errs))
+
+
+
+#4.5
+def plot_model_comparison(results, metric="MAE", savepath=None):
+    """results = lista de DataFrame-uri returnate de evaluate_model (cate unul pe model)."""
+    df = pd.concat(results, ignore_index=True)
+    day_types = list(df["zi"].unique())
+    models = list(df["model"].unique())
+    horizons = sorted(df["orizont_h"].unique())
+    fmt = "%.0f" if metric == "MAE" or metric == "RMSE" else "%.1f"
+
+    fig, axes = plt.subplots(1, len(day_types), figsize=(6.5 * len(day_types), 4.2), sharey=True)
+    axes = np.atleast_1d(axes)
+    width = 0.8 / len(models)
+    for ax, zi in zip(axes, day_types):
+        sub = df[df["zi"] == zi]
+        for k, m in enumerate(models):
+            vals = [sub[(sub["model"] == m) & (sub["orizont_h"] == h)][metric].iloc[0] for h in horizons]
+            pos = np.arange(len(horizons)) - 0.4 + width * (k + 0.5)
+            bars = ax.bar(pos, vals, width, label=m)
+            ax.bar_label(bars, fmt=fmt, fontsize=8)
+        ax.set_xticks(range(len(horizons)))
+        ax.set_xticklabels([f"{h}h" for h in horizons])
+        ax.set_title(f"{zi}: {metric} (mai mic = mai bine)")
+        ax.set_xlabel("orizont de predictie")
+        ax.grid(axis="y", alpha=0.25)
+        ax.legend(fontsize=8)
+    axes[0].set_ylabel(metric)
+    fig.tight_layout()
+    if savepath:
+        fig.savefig(savepath, dpi=150)
+    plt.show()
+
+
+def plot_models_overlay(actuals, all_preds, savepath=None):
+    """all_preds = {nume_model: {tip_zi: {h: Series}}}; toate modelele in acelasi panou."""
+    first = next(iter(all_preds.values()))
+    horizons = sorted(next(iter(first.values())).keys())
+    fig, axes = plt.subplots(len(horizons), len(actuals), sharey=True,
+                             figsize=(7 * len(actuals), 3.6 * len(horizons)), squeeze=False)
+    for j, (zi, actual) in enumerate(actuals.items()):
+        hours = actual.index.hour
+        for i, h in enumerate(horizons):
+            ax = axes[i][j]
+            ax.plot(hours, actual.values, "k-", lw=2.5, label="real")
+            for name, preds in all_preds.items():
+                p = preds[zi][h].reindex(actual.index)
+                mae = np.mean(np.abs(p.values - actual.values))
+                ax.plot(hours, p.values, "--", marker="o", ms=3, label=f"{name} (MAE {mae:.0f})")
+            ax.set_title(f"{zi} ({actual.index[0].date()}), orizont {h}h", fontsize=10)
+            ax.set_xticks(range(0, 24, 2))
+            ax.grid(alpha=0.25)
+            ax.legend(fontsize=8, loc="upper left")
+            if j == 0:
+                ax.set_ylabel("traffic_volume")
+            if i == len(horizons) - 1:
+                ax.set_xlabel("ora din zi")
+    fig.tight_layout()
+    if savepath:
+        fig.savefig(savepath, dpi=150)
+    plt.show()
 
 
