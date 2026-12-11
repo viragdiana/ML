@@ -11,6 +11,7 @@ Ce se stie dinainte despre orele prezise (si deci e voie sa folosim): ora, ziua 
 si daca ziua e libera (is_free_day: weekend sau sarbatoare). Vremea viitoare NU o folosim,
 pentru ca in realitate nu o cunoastem in momentul predictiei.
 """
+import os
 import random
 import time
 
@@ -18,9 +19,19 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+from joblib import Parallel, delayed
 from xgboost import XGBRegressor
 
 from utils import test_blocks
+
+# Procesele paralele (joblib) trebuie sa poata importa ina_models.py si utils.py din lab5.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (_HERE, os.environ.get("PYTHONPATH")) if p)
+
+# Placa video NVIDIA daca exista (PC), altfel CPU (Mac, laptop). Codul e acelasi peste tot.
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+N_CPU = os.cpu_count() or 1
 
 LOOKBACK = 168                 # o saptamana de istoric, ca la Stefi (make_windows)
 HORIZONS = (1, 6, 24)
@@ -179,16 +190,26 @@ class XGBForecaster:
         self.feats = {k: xgb_features(seg, k) for k in range(1, steps + 1)}
         self.models = {}
 
-    def fit(self, train_end):
-        """Antreneaza pe originile al caror tinta este <= train_end (fara date din viitor)."""
+    def fit(self, train_end, n_jobs=None):
+        """Antreneaza pe originile al caror tinta este <= train_end (fara date din viitor).
+        Cele 24 de modele (cate unul pe pas) sunt independente, deci le antrenam in paralel,
+        fiecare pe un singur fir: pe date mici e mult mai rapid decat un model dupa altul,
+        fiecare pe toate nucleele."""
         train_end = pd.Timestamp(train_end)
-        for k, (X, target) in self.feats.items():
+        n_jobs = n_jobs or min(len(self.feats), N_CPU)
+        params = dict(self.params, n_jobs=1) if n_jobs > 1 else self.params
+
+        def one(k):
+            X, target = self.feats[k]
             t = X.index + pd.Timedelta(hours=k - 1)
             ok = (t <= train_end) & target.notna() & X.notna().all(axis=1)
-            m = XGBRegressor(**self.params)
+            m = XGBRegressor(**params)
             base = X["same_hour_match"] if self.residual else 0
             m.fit(X[ok], (target - base)[ok])
-            self.models[k] = m
+            return k, m
+
+        # fire de executie (threads): XGBoost elibereaza GIL-ul in timpul antrenarii
+        self.models = dict(Parallel(n_jobs=n_jobs, prefer="threads")(delayed(one)(k) for k in self.feats))
         return self
 
     def forecast_block(self, origin, h):
@@ -263,12 +284,13 @@ class CNN1D(nn.Module):
 class CNNForecaster:
     """Cate o retea CNN pentru fiecare orizont h. forecast_block(origin, h) -> h valori."""
 
-    def __init__(self, seg, params=None, seed=42):
+    def __init__(self, seg, params=None, seed=42, device=None):
         self.seg = seg
         self.params = dict(channels=32, kernel=5, n_conv=3, dropout=0.2,
                            lr=1e-3, batch_size=128, epochs=40, patience=6)
         self.params.update(params or {})
         self.seed = seed
+        self.device = device or DEVICE
         self.models = {}
         self.history = {}
 
@@ -293,14 +315,14 @@ class CNNForecaster:
         P = self.params
         for h in horizons:
             set_seed(self.seed)
-            Xs, Xf, Y = cnn_windows(self.arr, self._positions(y.index[0], train_end, h), h)
-            Xs, Xf, Y = map(torch.from_numpy, (Xs, Xf, Y))
+            # toate ferestrele incap in memoria placii video: le mutam o singura data
+            to_dev = lambda a: torch.from_numpy(a).to(self.device)
+            Xs, Xf, Y = map(to_dev, cnn_windows(self.arr, self._positions(y.index[0], train_end, h), h))
             if fixed_epochs is None:
-                vXs, vXf, vY = cnn_windows(self.arr, self._positions(stop_start, stop_end, h), h)
-                vXs, vXf, vY = map(torch.from_numpy, (vXs, vXf, vY))
+                vXs, vXf, vY = map(to_dev, cnn_windows(self.arr, self._positions(stop_start, stop_end, h), h))
             n_epochs = fixed_epochs[h] if fixed_epochs else P["epochs"]
 
-            model = CNN1D(h, P["channels"], P["kernel"], P["n_conv"], P["dropout"])
+            model = CNN1D(h, P["channels"], P["kernel"], P["n_conv"], P["dropout"]).to(self.device)
             opt = torch.optim.Adam(model.parameters(), lr=P["lr"])
             loss_fn = nn.L1Loss()                     # optimizam direct eroarea absoluta (MAE)
             g = torch.Generator().manual_seed(self.seed)
@@ -308,19 +330,20 @@ class CNNForecaster:
             for ep in range(n_epochs):
                 t0 = time.time()
                 model.train()
-                perm = torch.randperm(len(Y), generator=g)
-                tot = 0.0
+                perm = torch.randperm(len(Y), generator=g).to(self.device)
+                tot = torch.zeros((), device=self.device)   # suma pe placa, fara sincronizare la fiecare batch
                 for i in range(0, len(Y), P["batch_size"]):
                     b = perm[i:i + P["batch_size"]]
                     opt.zero_grad()
                     loss = loss_fn(model(Xs[b], Xf[b]), Y[b])
                     loss.backward()
                     opt.step()
-                    tot += loss.item() * len(b)
+                    tot += loss.detach() * len(b)
+                tot = tot.item()
                 if fixed_epochs is not None:
                     hist.append({"epoch": ep + 1, "train_mae": tot / len(Y) * self.std,
                                  "sec": time.time() - t0})
-                    best_state = {k: v.clone() for k, v in model.state_dict().items()}
+                    best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
                     continue
                 model.eval()
                 with torch.no_grad():
@@ -332,7 +355,7 @@ class CNNForecaster:
                           f"val MAE {hist[-1]['val_mae']:.0f}")
                 if vl < best - 1e-4:
                     best, bad = vl, 0
-                    best_state = {k: v.clone() for k, v in model.state_dict().items()}
+                    best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
                 else:
                     bad += 1
                     if bad >= P["patience"]:
@@ -351,8 +374,92 @@ class CNNForecaster:
         p = self.seg.index.get_loc(origin)
         Xs, Xf, _ = cnn_windows(self.arr, [p], h)
         with torch.no_grad():
-            out = self.models[h](torch.from_numpy(Xs), torch.from_numpy(Xf)).numpy()[0]
+            out = self.models[h](torch.from_numpy(Xs).to(self.device),
+                                 torch.from_numpy(Xf).to(self.device)).cpu().numpy()[0]
         return out * self.std + self.mean
 
     def n_params(self, h):
         return sum(p.numel() for p in self.models[h].parameters())
+
+    def to(self, device):
+        """Muta retelele pe alt dispozitiv (cpu / cuda)."""
+        self.device = device
+        for m in self.models.values():
+            m.to(device)
+        return self
+
+
+# ============================================================ CNN: rulare in paralel
+#
+# Fiecare retea (o configuratie x un orizont) se antreneaza independent, deci le pornim
+# in procese separate (joblib). Pe PC toate procesele folosesc placa video; fara placa,
+# isi impart nucleele procesorului. Rezultatele sunt aceleasi ca la rularea una dupa alta,
+# pentru ca fiecare retea porneste cu acelasi seed.
+
+def _workers(n_tasks, device, n_jobs=None):
+    if n_jobs:
+        return max(1, min(n_tasks, n_jobs))
+    cap = 6 if device == "cuda" else max(1, N_CPU // 4)   # pe GPU: max 6 procese (memorie)
+    return max(1, min(n_tasks, cap))
+
+
+def _fit_cnn_job(seg, params, h, train_end, stop_start, stop_end, fixed_epochs,
+                 val_days, seed, device, threads):
+    """O singura retea (o configuratie, un orizont), rulata intr-un proces separat."""
+    torch.set_num_threads(threads)
+    t0 = time.time()
+    m = CNNForecaster(seg, params=params, seed=seed, device=device)
+    m.fit(train_end, stop_start, stop_end, horizons=(h,), fixed_epochs=fixed_epochs)
+    score = None
+    if val_days is not None:
+        score = val_mae(m.forecast_block, seg["traffic_volume"], val_days, horizons=(h,))
+    return m.to("cpu"), score, time.time() - t0
+
+
+def _run_cnn_jobs(seg, configs, horizons, train_end, stop_start=None, stop_end=None,
+                  fixed_epochs=None, val_days=None, seed=42, device=None, n_jobs=None):
+    """Antreneaza toate perechile (configuratie, orizont) in paralel.
+    Intoarce, pentru fiecare configuratie: (CNNForecaster cu toate orizonturile, {h: scor}, secunde)."""
+    device = device or DEVICE
+    jobs = [(i, h) for i in range(len(configs)) for h in horizons]
+    n = _workers(len(jobs), device, n_jobs)
+    threads = max(1, N_CPU // n)
+    out = Parallel(n_jobs=n, backend="loky")(
+        delayed(_fit_cnn_job)(seg, configs[i], h, train_end, stop_start, stop_end, fixed_epochs,
+                              val_days, seed, device, threads)
+        for i, h in jobs)
+    merged = []
+    for i in range(len(configs)):
+        parts = {h: res for (j, h), res in zip(jobs, out) if j == i}
+        base = parts[horizons[0]][0]
+        for h in horizons:                       # punem orizonturile intr-un singur forecaster
+            base.models[h] = parts[h][0].models[h]
+            base.history[h] = parts[h][0].history[h]
+        merged.append((base.to(device), {h: parts[h][1] for h in horizons},
+                       sum(parts[h][2] for h in horizons)))
+    return merged
+
+
+def fit_cnn(seg, params, train_end, stop_start=None, stop_end=None, fixed_epochs=None,
+            horizons=HORIZONS, seed=42, device=None, n_jobs=None):
+    """Ca CNNForecaster(seg, params).fit(...), dar cu orizonturile antrenate in paralel."""
+    m, _, _ = _run_cnn_jobs(seg, [params], tuple(horizons), train_end, stop_start, stop_end,
+                            fixed_epochs, None, seed, device, n_jobs)[0]
+    return m
+
+
+def tune_cnn(seg, grid, train_end, stop_start, stop_end, val_days, horizons=HORIZONS,
+             seed=42, device=None, n_jobs=None):
+    """Tuning in paralel: toate configuratiile x toate orizonturile deodata.
+    Criteriul e acelasi ca inainte: MAE mediu pe zilele de validare si pe orizonturi.
+    Intoarce (tabelul de tuning, configuratia aleasa, modelul ei antrenat doar pe train)."""
+    horizons = tuple(horizons)
+    res = _run_cnn_jobs(seg, grid, horizons, train_end, stop_start, stop_end, None,
+                        val_days, seed, device, n_jobs)
+    rows = []
+    for g, (m, scores, sec) in zip(grid, res):
+        rows.append({**g, "val_MAE": round(float(np.mean(list(scores.values()))), 1),
+                     "epoci": m.best_epochs(), "parametri_h24": m.n_params(max(horizons)),
+                     "sec": round(sec)})
+    best_i = int(np.argmin([r["val_MAE"] for r in rows]))
+    return pd.DataFrame(rows).sort_values("val_MAE"), grid[best_i], res[best_i][0]

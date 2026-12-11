@@ -251,3 +251,30 @@ def plot_models_overlay(actuals, all_preds, savepath=None):
     plt.show()
 
 
+#4.2 tuning SARIMAX in paralel
+import os
+import time
+from joblib import Parallel, delayed
+
+# Procesele paralele trebuie sa poata importa utils.py din lab5.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (_HERE, os.environ.get("PYTHONPATH")) if p)
+
+
+def _sarimax_candidate(y, exog, end, order, seasonal_order, val_days):
+    """O singura configuratie: antrenare + MAE pe validare (rulata intr-un proces separat)."""
+    t0 = time.time()
+    res = fit_sarimax(y, exog, end=end, order=order, seasonal_order=seasonal_order)
+    score = val_score(res, y, exog, val_days)
+    return {"order": order, "seasonal": seasonal_order, "AIC": round(res.aic),
+            "val_MAE": round(score, 1), "sec": round(time.time() - t0)}
+
+
+def tune_sarimax(y, exog, candidates, val_days, end="2017-12-31 23:00", n_jobs=-1):
+    """Toate configuratiile (p,d,q)(P,D,Q,s) in paralel, cate una pe proces.
+    Acelasi criteriu ca inainte (val_score), deci acelasi rezultat, doar mai repede."""
+    rows = Parallel(n_jobs=n_jobs, backend="loky")(
+        delayed(_sarimax_candidate)(y, exog, end, order, sorder, val_days)
+        for order, sorder in candidates)
+    return pd.DataFrame(rows).sort_values("val_MAE")
