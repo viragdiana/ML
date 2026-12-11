@@ -10,3 +10,10 @@ __pycache__/
 # Generated ML artifacts
 *.pkl
 optuna_ames_study.pkl
+
+# lab6 - nu urcam pe git: carti (drepturi de autor + marime), modele, loguri, fisiere generate
+lab6/data/sources/
+lab6/data/*.json
+lab6/data/*.npy
+lab6/models/
+lab6/logs/
