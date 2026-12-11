@@ -1,16 +1,16 @@
 intrebare,baza_loc,baza_scor,antrenat_loc,antrenat_scor
-What is gradient descent?,1.0,0.672,1,0.527
-What is overfitting and how can it be avoided?,1.0,0.704,1,0.533
-How does a random forest work?,2.0,0.682,1,0.465
-What is the bias-variance tradeoff?,1.0,0.637,1,0.507
-How does k-means clustering work?,1.0,0.768,1,0.614
-What is principal component analysis used for?,1.0,0.653,1,0.555
-What does a support vector machine maximize?,1.0,0.615,1,0.463
-What is cross-validation?,1.0,0.547,1,0.418
-What is the purpose of dropout in neural networks?,1.0,0.802,1,0.497
-How does logistic regression make predictions?,1.0,0.622,1,0.506
-What is regularization in linear models?,1.0,0.601,1,0.438
-What is a convolutional neural network?,1.0,0.628,1,0.459
-What is backpropagation?,1.0,0.605,1,0.469
-How does a decision tree choose where to split?,,0.651,1,0.53
-What is batch normalization?,1.0,0.727,2,0.576
+What is gradient descent?,1,0.682,1,0.516
+What is overfitting and how can it be avoided?,1,0.718,1,0.517
+How does a random forest work?,1,0.672,1,0.475
+What is the bias-variance tradeoff?,1,0.607,1,0.518
+How does k-means clustering work?,1,0.763,1,0.58
+What is principal component analysis used for?,1,0.675,1,0.559
+What does a support vector machine maximize?,1,0.609,1,0.466
+What is cross-validation?,1,0.567,1,0.393
+What is the purpose of dropout in neural networks?,1,0.75,1,0.438
+How does logistic regression make predictions?,1,0.63,1,0.473
+What is regularization in linear models?,1,0.669,1,0.465
+What is a convolutional neural network?,1,0.631,1,0.48
+What is backpropagation?,1,0.571,1,0.485
+How does a decision tree choose where to split?,2,0.669,1,0.566
+What is batch normalization?,1,0.714,2,0.522
