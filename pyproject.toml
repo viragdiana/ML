@@ -25,7 +25,8 @@ dependencies = [
     "sentence-transformers (>=6.3.0,<7.0.0)",
     "pypdf2 (>=3.0.1,<4.0.0)",
     "datasets (>=5.2.0,<6.0.0)",
-    "accelerate (>=1.16.0,<2.0.0)"
+    "accelerate (>=1.16.0,<2.0.0)",
+    "peft (>=0.22.0,<0.23.0)"
 ]
 
 
