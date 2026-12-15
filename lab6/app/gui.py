@@ -60,7 +60,9 @@ def font_css():
             '.status-table td, .status-table th { word-break: normal; overflow-wrap: normal; }\n'   # nu rupe cuvintele
             '.status-table td:nth-child(-n+2), .status-table th:nth-child(-n+2) { white-space: nowrap; }\n'   # "√ done" pe un rand
             f'h1 {{ color: {C["burnt_orange"]} !important; }}\n'
-            f'code {{ color: {C["terracotta"]} !important; background: {tint(C["terracotta"], .88)} !important; }}\n'
+            # numele modelelor din header (si orice `code`): text verde (Moss) pe verde foarte deschis
+            f'code {{ color: {C["moss"]} !important; background: {tint(C["moss"], .85)} !important; '
+            f'border-color: {tint(C["moss"], .6)} !important; font-weight: bold; }}\n'
             f'th {{ background: {C["chocolate"]} !important; color: {PAPER} !important; }}\n'
             f'td {{ color: {C["deep_brown"]}; }}\n'
             f'.status-table td:nth-child(2) {{ color: {C["chocolate"]} !important; font-weight: bold; }}\n'
