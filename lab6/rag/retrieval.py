@@ -11,7 +11,7 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 
 from rag.chunking import load_chunks
-from rag.embeddings import FINETUNED_DIR
+from rag.embeddings import FINETUNED_DIR, PASSAGE_PREFIX, QUERY_PREFIX
 from rag.log import get_logger
 
 log = get_logger("retrieval")
@@ -23,7 +23,7 @@ def build_index(model_dir=FINETUNED_DIR, path=INDEX_FILE):
     chunks = load_chunks()
     model = SentenceTransformer(str(model_dir))
     log.info(f"Calculez embeddings pentru {len(chunks)} bucati cu modelul din {model_dir}")
-    emb = model.encode([c["text"] for c in chunks], batch_size=64,
+    emb = model.encode([PASSAGE_PREFIX + c["text"] for c in chunks], batch_size=64,
                        normalize_embeddings=True, show_progress_bar=True)
     np.save(path, emb.astype(np.float32))
     log.info(f"Index salvat in {path}: {emb.shape[0]} vectori de {emb.shape[1]} numere")
@@ -44,7 +44,7 @@ class Retriever:
 
     def retrieve(self, question, k=5):
         """Cele mai potrivite k bucati pentru intrebare (similaritate cosinus)."""
-        q = self.model.encode([question], normalize_embeddings=True)[0]
+        q = self.model.encode([QUERY_PREFIX + question], normalize_embeddings=True)[0]
         scores = self.emb @ q                     # vectorii sunt normalizati, deci produsul scalar = cosinus
         top = np.argsort(-scores)[:k]
         results = [{**self.chunks[i], "score": float(scores[i])} for i in top]

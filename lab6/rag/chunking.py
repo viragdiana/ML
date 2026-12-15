@@ -9,8 +9,10 @@ from rag.log import get_logger
 log = get_logger("chunking")
 CHUNKS_FILE = Path(__file__).resolve().parent.parent / "data" / "chunks.json"
 
-TOKENIZER = "sentence-transformers/all-MiniLM-L6-v2"   # acelasi tokenizer ca modelul de embeddings
-MAX_TOKENS = 230        # limita modelului e 256 tokeni, din care 2 sunt speciali ([CLS], [SEP])
+# acelasi tokenizer ca modelul de embeddings (rag/embeddings.py). Am trecut la modelul multilingv
+# pentru ca slide-urile cursului sunt in germana, iar all-MiniLM-L6-v2 intelege practic doar engleza.
+TOKENIZER = "intfloat/multilingual-e5-small"
+MAX_TOKENS = 230        # modelul vede pana la 512 tokeni, dar pastrez bucati mici ca sa incapa 5 in promptul LLM-ului
 OVERLAP_TOKENS = 40     # cat se suprapun doua bucati consecutive (~25-30 de cuvinte)
 MAX_WORD_TOKENS = 40    # "cuvintele" mai lungi sunt gunoi din PDF (URL-uri, cod lipit) si le sarim
 

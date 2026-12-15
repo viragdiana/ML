@@ -12,6 +12,7 @@ import json
 import os
 import re
 from datetime import datetime
+from pathlib import Path
 
 from llm.prompts import build_guardrail_prompt
 from rag.log import LOG_DIR, get_logger
@@ -19,12 +20,17 @@ from rag.log import LOG_DIR, get_logger
 log = get_logger("guardrails")
 FLAGGED_FILE = LOG_DIR / "flagged.jsonl"
 
-# Pragul pentru scorul celei mai bune bucati. Il iau din logul lui `python -m rag.eval_retrieval`
-# ("Prag propus pentru guardrails"); se poate schimba si fara cod: set RAG_OFFTOPIC_THRESHOLD=0.30
-OFF_TOPIC_THRESHOLD = float(os.environ.get("RAG_OFFTOPIC_THRESHOLD", 0.30))
+# Pragul pentru scorul celei mai bune bucati il calculeaza `python -m rag.eval_retrieval` si il salveaza
+# in data/offtopic_threshold.json. Depinde de modelul de embeddings (la e5 scorurile sunt mult mai mari
+# decat la all-MiniLM), de aceea nu il scriu de mana. Se poate suprascrie cu: $env:RAG_OFFTOPIC_THRESHOLD="0.80"
+THRESHOLD_FILE = Path(__file__).resolve().parent.parent / "data" / "offtopic_threshold.json"
+_saved = json.loads(THRESHOLD_FILE.read_text(encoding="utf-8")) if THRESHOLD_FILE.exists() else {}
+if not _saved:
+    log.warning(f"Nu gasesc {THRESHOLD_FILE.name}: ruleaza `python -m rag.eval_retrieval`. Folosesc pragul 0.30")
+OFF_TOPIC_THRESHOLD = float(os.environ.get("RAG_OFFTOPIC_THRESHOLD", _saved.get("threshold", 0.30)))
 # Peste pragul asta am incredere in retrieval chiar daca modelul mic zice OFF_TOPIC
 # (modelul de 1.5B mai greseste la intrebari scurte, de ex. "What is a kernel?")
-SURE_ON_TOPIC = OFF_TOPIC_THRESHOLD + 0.15
+SURE_ON_TOPIC = max(_saved.get("sure_on_topic", OFF_TOPIC_THRESHOLD + 0.15), OFF_TOPIC_THRESHOLD)
 MAX_STRIKES = 3          # dupa atatea mesaje UNSAFE blochez utilizatorul pana la restart
 
 LABELS = ("UNSAFE", "OFF_TOPIC", "SAFE_ON_TOPIC")
@@ -90,10 +96,10 @@ def check_input(question, top_score, use_llm=True):
         return {"verdict": "UNSAFE", "label": label, "score": top_score, "reason": "LLM classifier: UNSAFE"}
     if top_score < OFF_TOPIC_THRESHOLD:
         return {"verdict": "OFF_TOPIC", "label": label, "score": top_score,
-                "reason": f"nothing relevant in the books (score {top_score:.2f} < {OFF_TOPIC_THRESHOLD:.2f})"}
+                "reason": f"nothing relevant in the books (score {top_score:.3f} < {OFF_TOPIC_THRESHOLD:.3f})"}
     if label == "OFF_TOPIC" and top_score < SURE_ON_TOPIC:
         return {"verdict": "OFF_TOPIC", "label": label, "score": top_score,
-                "reason": f"LLM classifier: OFF_TOPIC (score {top_score:.2f})"}
+                "reason": f"LLM classifier: OFF_TOPIC (score {top_score:.3f})"}
     return {"verdict": "OK", "label": label, "score": top_score, "reason": "question about ML"}
 
 

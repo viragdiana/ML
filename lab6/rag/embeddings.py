@@ -1,4 +1,9 @@
-"""embeddings.py - fine-tuning pentru modelul de embeddings all-MiniLM-L6-v2 pe bucatile din carti."""
+"""embeddings.py - fine-tuning pentru modelul de embeddings pe bucatile din carti si cursuri.
+
+Modelul de baza e multilingual-e5-small (in loc de all-MiniLM-L6-v2), pentru ca slide-urile cursului
+sunt in germana si all-MiniLM-L6-v2 nu le gasea: cel mai bun slide avea scoruri de 0.08-0.35.
+Modelele e5 cer un prefix: "query: " in fata intrebarii si "passage: " in fata fiecarei bucati.
+"""
 import random
 from pathlib import Path
 
@@ -11,9 +16,11 @@ from sentence_transformers.losses import MultipleNegativesRankingLoss
 from rag.log import get_logger
 
 log = get_logger("embeddings")
-BASE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+BASE_MODEL = "intfloat/multilingual-e5-small"
+QUERY_PREFIX = "query: "        # cum a fost antrenat e5; fara prefixe scorurile ies mai proaste
+PASSAGE_PREFIX = "passage: "
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
-FINETUNED_DIR = MODELS_DIR / "minilm-finetuned"
+FINETUNED_DIR = MODELS_DIR / "e5-finetuned"      # nume nou, ca sa nu se amestece cu vechiul minilm-finetuned
 
 
 def make_pairs(chunks, span_words=(12, 30), seed=42):
@@ -27,7 +34,8 @@ def make_pairs(chunks, span_words=(12, 30), seed=42):
         if len(words) < n + 20:                    # bucata prea scurta (de ex. finalul unei carti)
             continue
         start = rnd.randrange(0, len(words) - n)
-        pairs.append({"anchor": " ".join(words[start:start + n]), "positive": c["text"], "id": c["id"]})
+        pairs.append({"anchor": QUERY_PREFIX + " ".join(words[start:start + n]),
+                      "positive": PASSAGE_PREFIX + c["text"], "id": c["id"]})
     return pairs
 
 
@@ -43,7 +51,7 @@ def split_pairs(pairs, val_fraction=0.1, seed=42):
 def make_evaluator(val_pairs, chunks, name="val"):
     """Pentru fiecare fragment din validare, cauta bucata corecta printre TOATE bucatile."""
     queries = {str(i): p["anchor"] for i, p in enumerate(val_pairs)}
-    corpus = {str(c["id"]): c["text"] for c in chunks}
+    corpus = {str(c["id"]): PASSAGE_PREFIX + c["text"] for c in chunks}
     relevant = {str(i): {str(p["id"])} for i, p in enumerate(val_pairs)}
     return InformationRetrievalEvaluator(queries, corpus, relevant, name=name,
                                          accuracy_at_k=[1, 5, 10], precision_recall_at_k=[5],
@@ -59,7 +67,7 @@ def summary(scores):
 
 
 def finetune(chunks, base=BASE_MODEL, out_dir=FINETUNED_DIR, epochs=1, batch_size=32, lr=2e-5):
-    """Antreneaza modelul de embeddings pe bucati si il salveaza local, in models/minilm-finetuned."""
+    """Antreneaza modelul de embeddings pe bucati si il salveaza local, in models/e5-finetuned."""
     pairs = make_pairs(chunks)
     train_pairs, val_pairs = split_pairs(pairs)
     log.info(f"{len(train_pairs)} perechi de antrenare, {len(val_pairs)} de validare")
