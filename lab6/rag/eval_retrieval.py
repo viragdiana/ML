@@ -92,14 +92,19 @@ def main(k=5):
              f"off-topic {min(off):.3f}-{max(off):.3f}")
     if max(off) < on.min():
         threshold = round((on.min() + max(off)) / 2, 3)
-        # peste mediana intrebarilor de ML am incredere in retrieval chiar daca clasificatorul LLM zice OFF_TOPIC
-        sure = round(max(float(on.median()), threshold), 3)
-        THRESHOLD_FILE.write_text(json.dumps({"threshold": threshold, "sure_on_topic": sure}), encoding="utf-8")
-        log.info(f"Prag propus pentru guardrails (off-topic): {threshold:.3f} (sigur ML peste {sure:.3f}), "
-                 f"salvat in {THRESHOLD_FILE}")
+        log.info(f"Scorurile se separa clar: prag la mijloc, {threshold:.3f}")
     else:
-        THRESHOLD_FILE.unlink(missing_ok=True)
-        log.warning("Scorurile se suprapun: scorul singur nu separa clar intrebarile off-topic")
+        # Scorurile se suprapun, deci scorul singur nu poate decide. Pun pragul putin sub cea mai slaba
+        # intrebare de ML, ca scorul sa nu blocheze nicio intrebare buna; intrebarile off-topic care sunt
+        # peste prag le decide clasificatorul LLM din app/guardrails.py.
+        threshold = round(float(on.min()) - 0.01, 3)
+        caught = sum(o < threshold for o in off)
+        log.warning(f"Scorurile se suprapun: prag {threshold:.3f}, scorul singur prinde {caught}/{len(off)} "
+                    f"intrebari off-topic, restul le decide clasificatorul LLM")
+    # peste mediana intrebarilor de ML am incredere in retrieval chiar daca clasificatorul LLM zice OFF_TOPIC
+    sure = round(max(float(on.median()), threshold), 3)
+    THRESHOLD_FILE.write_text(json.dumps({"threshold": threshold, "sure_on_topic": sure}), encoding="utf-8")
+    log.info(f"Prag pentru guardrails (off-topic): {threshold:.3f}, sigur ML peste {sure:.3f}, salvat in {THRESHOLD_FILE}")
     table.to_csv(DATA_DIR / "eval_retrieval.csv", index=False)
     log.info(f"Tabel salvat in {DATA_DIR / 'eval_retrieval.csv'}")
 
