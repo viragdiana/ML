@@ -8,7 +8,6 @@ Folosire (Stefi, Diana):
     # -> aceleasi bucati plus "rerank" si "course", ordonate de reranker; best = cel mai bun scor din embeddings
 """
 import os
-import time
 from pathlib import Path
 
 import numpy as np
@@ -32,11 +31,6 @@ CANDIDATES = 20       # cate bucati iau din embeddings pentru fiecare formulare 
 MIN_COURSE = 0.5      # de la scorul asta in sus un slide din curs e relevant (sub el erau slide-uri fara legatura)
 MAX_COURSE = 2        # cate locuri din top k pot fi rezervate pentru curs
 MIN_RERANK = 0.1      # daca nicio bucata nu trece de asta, rerankerul n-a inteles intrebarea si pastrez embeddings
-# Batch mic si texte scurte: cu generatorul si Judge-ul incarcate placa de 12 GB e aproape plina, iar cu batch 64
-# rerankerul trecea in memoria partajata (RAM) si un retrieval dura ~45 s in loc de ~1 s.
-# Bucatile au maxim 230 de tokeni, deci 384 ajunge pentru intrebare + bucata.
-RERANK_BATCH = 16
-RERANK_MAX_LENGTH = 384
 
 
 def build_index(model_dir=FINETUNED_DIR, path=INDEX_FILE):
@@ -83,7 +77,7 @@ class Retriever:
             dtype = torch.float16 if torch.cuda.is_available() else torch.float32
             log.info(f"Incarc rerankerul {RERANKER} ({dtype})")
             # use_kernels=False din acelasi motiv ca la LLM-uri: kernel-urile de pe Hugging Face cer triton
-            self.reranker = CrossEncoder(RERANKER, max_length=RERANK_MAX_LENGTH,
+            self.reranker = CrossEncoder(RERANKER, max_length=512,
                                          model_kwargs={"dtype": dtype, "use_kernels": False})
         return self.reranker
 
@@ -96,8 +90,7 @@ class Retriever:
         2. rerankerul noteaza fiecare bucata cu fiecare formulare si pastreaza scorul cel mai mare;
         3. top k dupa reranker, cu pana la MAX_COURSE locuri rezervate pentru slide-uri cu scor >= MIN_COURSE.
         Cel mai bun scor din embeddings ramane cel de dinainte, pentru pragul off-topic din guardrails."""
-        # fara dubluri: daca traducerea e aceeasi intrebare (doar alte litere mari), o caut o singura data
-        queries = list({q.strip().lower(): q for q in reversed(queries) if q and q.strip()}.values())[::-1]
+        queries = list(dict.fromkeys(q for q in queries if q))
         q = self.model.encode([QUERY_PREFIX + x for x in queries], normalize_embeddings=True)
         sims = self.emb @ q.T                     # (bucati, formulari)
         emb_scores = sims.max(axis=1)
@@ -108,9 +101,7 @@ class Retriever:
             cand = {int(i) for j in range(sims.shape[1]) for i in np.argsort(-sims[:, j])[:CANDIDATES]}
             cand = sorted(cand | set(self.course_idx))
             pairs = [(x, self.chunks[i]["text"]) for x in queries for i in cand]
-            t0 = time.time()
-            rr = self.load_reranker().predict(pairs, batch_size=RERANK_BATCH)
-            log.info(f"Reranker: {len(pairs)} perechi in {time.time() - t0:.1f} s")
+            rr = self.load_reranker().predict(pairs, batch_size=64)
             rr = np.asarray(rr, dtype=np.float32).reshape(len(queries), len(cand)).max(axis=0)
             rr_of = dict(zip(cand, rr.tolist()))
 
