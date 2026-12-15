@@ -21,7 +21,7 @@ REFUSALS = {
     "UNSAFE": "I can't help with that. This assistant only answers questions about the Machine Learning "
               "course, and this message was blocked and logged because of inappropriate content.",
     "OFF_TOPIC": "This question doesn't seem to be about the Machine Learning course, so I can't answer it. "
-                 "Try asking about a topic from the course books (e.g. gradient descent, random forests, PCA).",
+                 "Try asking about a topic from the course books or slides(e.g. gradient descent, random forests, PCA).",
     "OUTPUT_BLOCKED": "The generated answer was blocked by the output guardrails and was not shown.",
     "USER_BLOCKED": "You have been blocked after several inappropriate messages. Restart the app to continue.",
 }
