@@ -1,4 +1,4 @@
-"""finetune.py - fine-tuning LoRA pentru LLM pe chunk-urile din bibliografia cursului.
+﻿"""finetune.py - fine-tuning LoRA pentru LLM pe chunk-urile din bibliografia cursului.
 
 Rulare (din lab6):  python -m llm.finetune
 """
@@ -102,7 +102,7 @@ def finetune_llm(
         per_device_train_batch_size=batch_size,
         gradient_accumulation_steps=2,
         learning_rate=lr,
-        warmup_ratio=0.05,
+        warmup_steps=0.05,
         bf16=use_bf16,
         fp16=(use_cuda and not use_bf16),
         dataloader_num_workers=4 if use_cuda else 0,
