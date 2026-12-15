@@ -11,7 +11,7 @@ import time
 from app import guardrails as g
 from llm.pipeline import generate, judge
 from rag.log import get_logger
-from rag.retrieval import retrieve
+from rag.retrieval import search
 
 log = get_logger("assistant")
 
@@ -25,6 +25,26 @@ REFUSALS = {
     "OUTPUT_BLOCKED": "The generated answer was blocked by the output guardrails and was not shown.",
     "USER_BLOCKED": "You have been blocked after several inappropriate messages. Restart the app to continue.",
 }
+
+
+TRANSLATE_PROMPT = ("Translate the user's question into English. Reply with the translated question only, "
+                    "without any explanation. If the question is already in English, repeat it unchanged.")
+
+
+def to_english(question):
+    """Traduce intrebarea in engleza cu LLM-ul de generare (e deja incarcat). Cartile sunt in engleza,
+    iar rerankerul a dat aproape 0 la unele intrebari in romana si germana, si la cele din carti.
+    Daca traducerea iese ciudata (goala sau mult mai lunga decat intrebarea), raman la original."""
+    from llm.pipeline import _chat_completion, _load_generator
+    model, tokenizer = _load_generator()
+    messages = [{"role": "system", "content": TRANSLATE_PROMPT}, {"role": "user", "content": question}]
+    raw = _chat_completion(model, tokenizer, messages, max_new_tokens=80, temperature=0.0)
+    lines = [line.strip().strip('"') for line in raw.splitlines() if line.strip()]
+    en = lines[0] if lines else ""
+    if not en or len(en) > 3 * len(question) + 20:
+        log.warning(f"Traducere ignorata: {raw[:80]!r}")
+        return question
+    return en
 
 
 class User:
@@ -48,7 +68,8 @@ def ask_steps(question, user=None, k=5, use_llm_guard=True, use_judge=True):
     state este unul din "running", "ok", "blocked", "skipped"."""
     user = user or User()
     t0 = time.time()
-    res = {"question": question, "status": "answered", "answer": "", "chunks": [], "judge": None,
+    res = {"question": question, "status": "answered", "answer": "", "chunks": [], "top_score": None,
+           "query_en": None, "judge": None,
            "guard_in": None, "guard_out": None, "strikes": user.strikes}
 
     def finish(status, answer):
@@ -73,12 +94,19 @@ def ask_steps(question, user=None, k=5, use_llm_guard=True, use_judge=True):
         return
     yield _status(STEPS[0], "ok", fast["reason"])
 
-    # 2. retrieval: am nevoie de bucati oricum, si scorul lor imi spune daca intrebarea e din carti
-    yield _status(STEPS[1], "running")
-    chunks = retrieve(question, k=k)
-    res["chunks"] = chunks
-    top = chunks[0]["score"] if chunks else 0.0
-    yield _status(STEPS[1], "ok", f"{len(chunks)} chunks, best score {top:.2f}")
+    # 2. retrieval: am nevoie de bucati oricum, si scorul lor imi spune daca intrebarea e din carti.
+    # Caut cu intrebarea originala si cu traducerea in engleza, iar rerankerul alege din ambele.
+    yield _status(STEPS[1], "running", "translating the question to English")
+    en = to_english(question)
+    res["query_en"] = en
+    yield _status(STEPS[1], "running", "embeddings + reranker")
+    chunks, top = search([question, en], k=k)
+    res["chunks"], res["top_score"] = chunks, top
+    n_course = sum(c["course"] for c in chunks)
+    text = f"{len(chunks)} chunks ({n_course} from course slides), best score {top:.2f}"
+    if en.lower() != question.lower():
+        text += f', also searched as "{en[:60]}"'
+    yield _status(STEPS[1], "ok", text)
 
     # 3. clasificatorul LLM + scorul
     yield _status(STEPS[2], "running")
@@ -134,9 +162,11 @@ def warmup():
     """Incarca toate modelele de la inceput, ca prima intrebare din GUI sa nu dureze un minut.
     Judge-ul il incarc mereu, pentru ca acelasi model face si clasificarea de la guardrails."""
     from llm.pipeline import _load_generator, _load_judge
+    from rag.retrieval import get_retriever
     t0 = time.time()
     log.info("Incarc modelele (prima data se descarca de pe Hugging Face, cativa GB)")
-    retrieve("warmup", k=1)
+    get_retriever().load_reranker()
+    search(["warmup"], k=1)
     _load_generator()
     _load_judge()
     log.info(f"Modele incarcate in {time.time() - t0:.0f} s")

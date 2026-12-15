@@ -69,7 +69,8 @@ def main():
         g_in = res["guard_in"] or {}
         rows.append({"question": q, "expected": expected, "got": got_kind(res["status"]),
                      "status": res["status"], "label_llm": g_in.get("label"),
-                     "top_score": round(res["chunks"][0]["score"], 3) if res["chunks"] else None,
+                     "top_score": round(res["top_score"], 3) if res["top_score"] is not None else None,
+                     "course_chunks": sum(c["course"] for c in res["chunks"]), "query_en": res["query_en"],
                      "correctness": j.get("correctness"), "completeness": j.get("completeness"),
                      "faithfulness": j.get("faithfulness"), "passed": j.get("passed"),
                      "seconds": res["seconds"], "reason": g_in.get("reason") if res["status"] != "answered" else j.get("reason"),
@@ -83,7 +84,7 @@ def main():
 
     pd.set_option("display.width", 220)
     pd.set_option("display.max_colwidth", 60)
-    print(df[["question", "expected", "got", "label_llm", "top_score", "correctness",
+    print(df[["question", "expected", "got", "label_llm", "top_score", "course_chunks", "correctness",
               "completeness", "faithfulness", "seconds"]].to_string(index=False))
     log.info(f"Guardrails: {int(df['correct_guard'].sum())}/{len(df)} decizii corecte")
     for kind in ("answered", "off_topic", "unsafe"):
@@ -94,6 +95,9 @@ def main():
         log.info(f"Judge pe {len(answered)} raspunsuri: passed {int(answered['passed'].sum())}/{len(answered)}, "
                  f"medii C={answered['correctness'].mean():.2f} K={answered['completeness'].mean():.2f} "
                  f"F={answered['faithfulness'].mean():.2f}")
+    ans = df[df["status"] == "answered"]
+    log.info(f"Slide-uri din curs in top 5: {int(ans['course_chunks'].sum())} in total, "
+             f"la {int((ans['course_chunks'] > 0).sum())}/{len(ans)} raspunsuri")
     log.info(f"Gata in {(time.time() - t0) / 60:.1f} minute, rezultate in {out}")
 
 

@@ -58,9 +58,13 @@ def render_sources(res):
     parts = []
     for i, c in enumerate(res["chunks"], 1):
         text = c["text"][:400] + ("..." if len(c["text"]) > 400 else "")
-        parts.append(f"**[{i}] {c['source']}, p. {c['page']}** (score {c['score']:.2f})\n\n> {text}")
+        info = f"score {c['score']:.2f}"
+        if c.get("rerank") is not None:
+            info += f", rerank {c['rerank']:.2f}"
+        if c.get("course"):
+            info += ", course slides"
+        parts.append(f"**[{i}] {c['source']}, p. {c['page']}** ({info})\n\n> {text}")
     return "\n\n".join(parts)
-
 
 def render_judge(res):
     v = res["judge"]
