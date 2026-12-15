@@ -1,9 +1,9 @@
 # Lab 6 – Mini RAG system
 
-I build a small RAG system that answers questions about Machine Learning using only the course books. A question goes through these steps:
+I build a small RAG system that answers questions about Machine Learning using only the course books and slides. A question goes through these steps:
 
 1. **Input guardrails:** I first check the question against a list of blocked words, so obviously inappropriate messages are refused before any model runs.
-2. **Retrieval:** a fine-tuned `multilingual-e5-small` finds the 5 most similar chunks from the books and the course slides (part A). I first used `all-MiniLM-L6-v2`, but I noticed that the course slides were almost never retrieved: I thought it was because there are a lot fewer chunks that come from the course slides, and that's why it never gives them to me. But after I tested it to see what scores they get, I saw that they didn't pass the 0.30 threshold, so then I thought it was because the slides in German, and all-MiniLM-L6-v2 only understands English, so the best slide scored between 0.08 and 0.35 while the best book chunk scored 0.37–0.58. This is why I switched to a multilingual model.
+2. **Retrieval:** a fine-tuned `multilingual-e5-small` finds the 5 most similar chunks from the books and the course slides (part A). I first used `all-MiniLM-L6-v2`, but I noticed that the course slides were almost never retrieved: I thought it was because there are a lot fewer chunks that come from the course slides, and that's why it never gives them to me. But after I tested it to see what scores they get, I saw that they didn't pass the 0.30 threshold, so then I thought it was because the slides are in German, and all-MiniLM-L6-v2 only understands English, so the best slide scored between 0.08 and 0.35 while the best book chunk scored 0.37–0.58. This is why I switched to a multilingual model.
 3. **Topic check:** I use the score of the best chunk and an LLM classifier (`UNSAFE`, `OFF_TOPIC`, `SAFE_ON_TOPIC`) to decide if the question is about the course.
 4. **Generation:** `Qwen2.5-3B-Instruct` with a LoRA adapter, fine-tuned on the books, answers only from the retrieved chunks (part B).
 5. **Output guardrails:** I also check the generated answer, so the model can't output inappropriate content either.
