@@ -79,6 +79,7 @@ def finetune_llm(
         base_model,
         torch_dtype=dtype,
         device_map="cuda" if use_cuda else "cpu",
+        use_kernels=False,   # kernel-urile de pe Hugging Face (liger) cer triton, care nu exista pe Windows
     )
 
     lora_config = LoraConfig(

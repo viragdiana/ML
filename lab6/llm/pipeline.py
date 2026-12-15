@@ -39,7 +39,8 @@ def _load_generator(base_model=BASE_LLM, adapter_dir=LLM_FINETUNED_DIR):
     device, dtype = _get_device_and_dtype()
     log.info(f"Incarc modelul de generare {base_model} pe {device} ({dtype})")
     _gen_tokenizer = AutoTokenizer.from_pretrained(base_model)
-    base = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=dtype, device_map=device)
+    # use_kernels=False: kernel-urile de pe Hugging Face (liger) cer triton, care nu exista pe Windows
+    base = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=dtype, device_map=device, use_kernels=False)
 
     adapter_path = Path(adapter_dir)
     if (adapter_path / "adapter_config.json").exists():
@@ -62,7 +63,8 @@ def _load_judge(judge_model=JUDGE_LLM):
     device, dtype = _get_device_and_dtype()
     log.info(f"Incarc modelul LLM-as-a-Judge ({judge_model}) pe {device} ({dtype})")
     _judge_tokenizer = AutoTokenizer.from_pretrained(judge_model)
-    _judge_model = AutoModelForCausalLM.from_pretrained(judge_model, torch_dtype=dtype, device_map=device)
+    _judge_model = AutoModelForCausalLM.from_pretrained(judge_model, torch_dtype=dtype, device_map=device,
+                                                        use_kernels=False)
     _judge_model.eval()
     return _judge_model, _judge_tokenizer
 
